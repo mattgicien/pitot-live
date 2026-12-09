@@ -34,7 +34,24 @@ fieldset b{font-size:18px;line-height:2;font-variant-numeric:tabular-nums;white-
 #qr{background:#fff;padding:6px;display:inline-block}
 #qr img,#qr canvas{width:130px!important;height:130px!important}
 .bas p{margin:4px 0}
-@media(max-width:640px){.grille{grid-template-columns:repeat(2,minmax(0,1fr))}#cadran{width:210px;height:210px;margin:0 auto}.mesures{flex-direction:column}#qrcadre{display:none}}
+@media(max-width:640px){
+.titre,.src,.ulab,#qrcadre{display:none}
+.barre{position:sticky;top:0;z-index:1;background:#ececec;border-bottom:1px solid #b5b5b5;padding:10px 12px}
+#msg{flex-basis:100%;order:3;font-size:13px;color:#333}
+.mesures{display:grid;grid-template-columns:minmax(0,1fr) 150px;grid-template-areas:"vit cad" "choix choix" "grille grille";gap:10px;padding:12px 12px 0;align-items:center}
+.gauche{display:contents}
+.ligne{grid-area:vit;flex-direction:column;align-items:flex-start;gap:0}
+#vit{min-width:0;text-align:left;font-size:clamp(52px,17vw,72px)}
+#uni{padding:0;font-size:22px;color:#333}
+#cadran{grid-area:cad;width:150px;height:150px;margin:0}
+.choix{grid-area:choix;margin:0;gap:0;font-size:15px}
+.choix label{flex:1;justify-content:center;min-height:44px;border:1px solid #a9a9a9;background:#e6e6e6;margin-left:-1px}
+.choix label:has(input:checked){background:#fff;font-weight:bold}
+.grille{grid-area:grille;grid-template-columns:repeat(2,minmax(0,1fr));margin:0}
+fieldset b{font-size:22px}
+.courbe{margin:12px 12px 0;height:240px}
+.bas{padding:12px 12px 0}
+}
 </style>
 </head>
 <body>
@@ -42,12 +59,12 @@ fieldset b{font-size:18px;line-height:2;font-variant-numeric:tabular-nums;white-
   <div class="titre">Sonde Pitot - Interface de mesure (vue en ligne)</div>
   <div class="barre">
     <span id="voyant"></span><span id="etat">CONNEXION</span><span id="msg">Connexion au relais MQTT…</span>
-    <span>Source : capteur réel, via internet</span>
+    <span class="src">Source : capteur réel, via internet</span>
   </div>
   <div class="mesures">
     <div class="gauche">
       <div class="ligne"><span id="vit">--</span><span id="uni">m/s</span></div>
-      <div class="choix" role="radiogroup" aria-label="Unité">Unité :
+      <div class="choix" role="radiogroup" aria-label="Unité"><span class="ulab">Unité :</span>
         <label><input type="radio" name="u" value="m/s" checked>m/s</label>
         <label><input type="radio" name="u" value="km/h">km/h</label>
         <label><input type="radio" name="u" value="nœuds">nœuds</label>
