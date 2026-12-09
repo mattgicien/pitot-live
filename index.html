@@ -28,7 +28,7 @@ fieldset b{font-size:18px;line-height:2;font-variant-numeric:tabular-nums;white-
 #cadran{width:250px;height:250px;flex:none;margin:6px 10px;align-self:center}
 .courbe{margin:4px 10px 0;height:clamp(230px,45vh,420px);position:relative;background:#fff;border:1px solid #c0c4cc}
 .courbe canvas{position:absolute;inset:0;width:100%;height:100%}
-.bas{display:flex;flex-wrap:wrap;gap:10px;padding:10px 10px 0;align-items:stretch}
+.bas{display:flex;justify-content:flex-end;padding:10px 10px 0}
 .bas fieldset{text-align:left;flex:1 1 300px}
 #qrcadre{flex:0 0 auto;text-align:center}
 #qr{background:#fff;padding:6px;display:inline-block}
@@ -80,11 +80,6 @@ fieldset b{font-size:22px}
   </div>
   <div class="courbe"><canvas id="courbe"></canvas></div>
   <div class="bas">
-    <fieldset><legend>Chaîne de mesure</legend>
-      <p>Sonde de Pitot + LM35 → ADS1115 → Raspberry Pi (traitement.py, envoi.py) → relais MQTT → cette page.</p>
-      <p>Le Pi calcule V = √(2·ΔP/ρ) et publie une mesure par seconde. La page est abonnée au même sujet et s'actualise à chaque message.</p>
-      <p id="age">Aucune mesure reçue pour l'instant.</p>
-    </fieldset>
     <fieldset id="qrcadre"><legend>Suivre sur téléphone</legend><div id="qr"></div></fieldset>
   </div>
 </div>
@@ -201,7 +196,6 @@ function verifier() {
   else if (ancien) etat("PI ARRÊTÉ", "Dernière mesure gardée par le relais.");
   else if (silence > 3) etat("PI ARRÊTÉ", `Aucune mesure depuis ${Math.round(silence)} s.`);
   else etat("EN DIRECT", "Mesures reçues en temps réel depuis la soufflerie.");
-  if (derniere && !ancien) $("age").textContent = `Dernière mesure reçue à ${new Date(recuA).toLocaleTimeString("fr-FR")}.`;
   courbe();
 }
 
