@@ -1,0 +1,223 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sonde Pitot - Interface de mesure</title>
+<style>
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:#d9d9d9;color:#000;font:14px Helvetica,Arial,sans-serif;overflow-x:clip}
+.fen{max-width:980px;margin:0 auto;padding:0 0 10px}
+.titre{background:#ececec;border-bottom:1px solid #b5b5b5;padding:6px 10px;font-size:13px;text-align:center;color:#333}
+.barre{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:8px 10px}
+#voyant{width:16px;height:16px;border-radius:50%;background:#9aa0a6;flex:none}
+#etat{font-weight:bold;font-size:16px}
+#msg{flex:1}
+.mesures{display:flex;flex-wrap:wrap;gap:10px;padding:0 10px}
+.gauche{flex:1 1 420px}
+.ligne{display:flex;align-items:flex-end;gap:8px}
+#vit{font:bold clamp(56px,14vw,88px)/1 Helvetica,Arial,sans-serif;min-width:3.2ch;text-align:right;font-variant-numeric:tabular-nums}
+#uni{font-size:clamp(24px,6vw,36px);padding-bottom:10px}
+.choix{display:flex;flex-wrap:wrap;align-items:center;gap:4px 14px;margin:6px 0}
+.choix label{display:flex;align-items:center;gap:4px;min-height:32px;cursor:pointer}
+.choix input{width:16px;height:16px;margin:0}
+.grille{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:8px 0}
+fieldset{border:1px solid #a9a9a9;border-radius:2px;margin:0;padding:2px 8px 6px;text-align:center}
+legend{padding:0 3px;font-size:13px}
+fieldset b{font-size:clamp(18px,4.6vw,24px);font-variant-numeric:tabular-nums;white-space:nowrap}
+#cadran{width:250px;height:250px;flex:none;margin:6px 10px;align-self:center}
+.courbe{margin:4px 10px 0;height:230px;position:relative;background:#fff;border:1px solid #c0c4cc}
+.courbe canvas{position:absolute;inset:0;width:100%;height:100%}
+.bas{display:flex;flex-wrap:wrap;gap:10px;padding:10px 10px 0;align-items:stretch}
+.bas fieldset{text-align:left;flex:1 1 300px}
+#qrcadre{flex:0 0 auto;text-align:center}
+#qr{background:#fff;padding:6px;display:inline-block}
+#qr img,#qr canvas{width:130px!important;height:130px!important}
+.bas p{margin:4px 0}
+@media(max-width:640px){.grille{grid-template-columns:repeat(2,minmax(0,1fr))}#cadran{width:210px;height:210px;margin:0 auto}.mesures{flex-direction:column}#qrcadre{display:none}}
+</style>
+</head>
+<body>
+<div class="fen">
+  <div class="titre">Sonde Pitot - Interface de mesure (vue en ligne)</div>
+  <div class="barre">
+    <span id="voyant"></span><span id="etat">CONNEXION</span><span id="msg">Connexion au relais MQTT…</span>
+    <span>Source : capteur réel, via internet</span>
+  </div>
+  <div class="mesures">
+    <div class="gauche">
+      <div class="ligne"><span id="vit">--</span><span id="uni">m/s</span></div>
+      <div class="choix" role="radiogroup" aria-label="Unité">Unité :
+        <label><input type="radio" name="u" value="m/s" checked>m/s</label>
+        <label><input type="radio" name="u" value="km/h">km/h</label>
+        <label><input type="radio" name="u" value="nœuds">nœuds</label>
+      </div>
+      <div class="grille">
+        <fieldset><legend>ΔP (Pa)</legend><b id="dp">--</b></fieldset>
+        <fieldset><legend>Température (°C)</legend><b id="temp">--</b></fieldset>
+        <fieldset><legend>ρ (kg/m³)</legend><b id="rho">--</b></fieldset>
+        <fieldset><legend>V0 (V)</legend><b id="v0">--</b></fieldset>
+      </div>
+    </div>
+    <canvas id="cadran"></canvas>
+  </div>
+  <div class="courbe"><canvas id="courbe"></canvas></div>
+  <div class="bas">
+    <fieldset><legend>Chaîne de mesure</legend>
+      <p>Sonde de Pitot + LM35 → ADS1115 → Raspberry Pi (traitement.py, envoi.py) → relais MQTT → cette page.</p>
+      <p>Le Pi calcule V = √(2·ΔP/ρ) et publie une mesure par seconde. La page est abonnée au même sujet et s'actualise à chaque message.</p>
+      <p id="age">Aucune mesure reçue pour l'instant.</p>
+    </fieldset>
+    <fieldset id="qrcadre"><legend>Suivre sur téléphone</legend><div id="qr"></div></fieldset>
+  </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>
+{
+const RELAIS = "wss://broker.hivemq.com:8884/mqtt";
+const SUJET = "imsat-pitot-g3-7f4k2q9x/mesures";
+const FENETRE_S = 30;
+const UNITES = { "m/s": 1, "km/h": 3.6, "nœuds": 1.943844 };
+const ECHELLES = { "m/s": [30, 5], "km/h": [120, 20], "nœuds": [60, 10] };
+const COULEURS = { "EN DIRECT": "#2e7d32", "ATTENTE": "#9aa0a6", "CONNEXION": "#9aa0a6", "PI ARRÊTÉ": "#f9a825", "DÉCONNECTÉ": "#c62828" };
+const $ = id => document.getElementById(id);
+let unite = "m/s", derniere = null, recuA = 0, connecte = false, ancien = false;
+const histo = [];
+
+function etat(nom, message) {
+  $("voyant").style.background = COULEURS[nom];
+  $("etat").textContent = nom;
+  $("msg").textContent = message;
+}
+
+function preparer(c) {
+  const r = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
+  c.width = W * r; c.height = H * r;
+  const g = c.getContext("2d");
+  g.scale(r, r);
+  return [g, W, H];
+}
+
+function cadran(v) {
+  const [g, W] = preparer($("cadran"));
+  const k = W / 250, c = W / 2, r = W / 2 - 22 * k;
+  const [vmax, pas] = ECHELLES[unite];
+  const point = (f, rayon) => {
+    const a = (225 - 270 * f) * Math.PI / 180;
+    return [c + rayon * Math.cos(a), c - rayon * Math.sin(a)];
+  };
+  g.fillStyle = "#1b1f23"; g.fillRect(0, 0, W, W);
+  g.strokeStyle = "#6b7280"; g.lineWidth = 3;
+  g.beginPath(); g.arc(c, c, r + 10 * k, 0, 2 * Math.PI); g.stroke();
+  const n = (vmax / pas) * 5;
+  g.fillStyle = "#fff"; g.strokeStyle = "#fff"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.font = `bold ${11 * k}px Helvetica, Arial, sans-serif`;
+  for (let i = 0; i <= n; i++) {
+    const f = i / n, majeure = i % 5 === 0;
+    const [x1, y1] = point(f, r), [x2, y2] = point(f, r - (majeure ? 16 : 8) * k);
+    g.lineWidth = majeure ? 3 : 1;
+    g.beginPath(); g.moveTo(x1, y1); g.lineTo(x2, y2); g.stroke();
+    if (majeure) { const [xt, yt] = point(f, r - 32 * k); g.fillText(Math.round(vmax * f), xt, yt); }
+  }
+  g.fillStyle = "#9ca3af"; g.font = `${14 * k}px Helvetica, Arial, sans-serif`;
+  g.fillText(unite, c, c + 55 * k);
+  const f = Math.min(Math.max(v / vmax, 0), 1), [xa, ya] = point(f, r - 10 * k);
+  g.strokeStyle = "#ff7043"; g.lineWidth = 4; g.lineCap = "round";
+  g.beginPath(); g.moveTo(c, c); g.lineTo(xa, ya); g.stroke();
+  g.fillStyle = "#ff7043"; g.beginPath(); g.arc(c, c, 7 * k, 0, 2 * Math.PI); g.fill();
+}
+
+function courbe() {
+  const [g, W, H] = preparer($("courbe"));
+  if (W < 150) return;
+  const x0 = 52, x1 = W - 14, yHaut = 14, yBas = H - 40;
+  const kU = UNITES[unite], maintenant = Date.now() / 1000;
+  const pts = histo.filter(p => maintenant - p[0] <= FENETRE_S).map(p => [p[0] - maintenant, p[1] * kU]);
+  let vmax = Math.max(2, ...pts.map(p => p[1] * 1.15));
+  const pas = [0.5, 1, 2, 5, 10, 20, 50, 100].find(p => vmax / p <= 5) || 200;
+  const nPas = Math.ceil(vmax / pas); vmax = nPas * pas;
+  const px = t => x0 + (t + FENETRE_S) / FENETRE_S * (x1 - x0);
+  const py = v => yBas - v / vmax * (yBas - yHaut);
+  g.font = "9pt Helvetica, Arial, sans-serif"; g.lineWidth = 1;
+  g.textAlign = "right"; g.textBaseline = "middle";
+  for (let i = 0; i <= nPas; i++) {
+    const y = py(i * pas);
+    g.strokeStyle = "#e5e7eb"; g.beginPath(); g.moveTo(x0, y); g.lineTo(x1, y); g.stroke();
+    g.fillStyle = "#374151"; g.fillText(+(i * pas).toFixed(1), x0 - 6, y);
+  }
+  g.textAlign = "center"; g.textBaseline = "top";
+  for (let t = -FENETRE_S; t <= 0; t += 5) {
+    const x = px(t);
+    g.strokeStyle = "#e5e7eb"; g.beginPath(); g.moveTo(x, yHaut); g.lineTo(x, yBas); g.stroke();
+    g.fillText(t, x, yBas + 5);
+  }
+  g.strokeStyle = "#374151"; g.lineWidth = 2;
+  g.beginPath(); g.moveTo(x0, yHaut); g.lineTo(x0, yBas); g.lineTo(x1, yBas); g.stroke();
+  g.fillStyle = "#6b7280"; g.textAlign = "left"; g.fillText(`Vitesse (${unite})`, x0 + 8, yHaut + 2);
+  g.fillStyle = "#374151"; g.textAlign = "center"; g.textBaseline = "bottom";
+  g.fillText("Temps (s)   [0 = maintenant]", (x0 + x1) / 2, H - 4);
+  if (pts.length < 2) return;
+  g.strokeStyle = "#1f77b4"; g.lineWidth = 2; g.lineJoin = "round";
+  g.beginPath();
+  pts.forEach((p, i) => i ? g.lineTo(px(p[0]), py(p[1])) : g.moveTo(px(p[0]), py(p[1])));
+  g.stroke();
+}
+
+function afficher() {
+  $("uni").textContent = unite;
+  if (!derniere) { cadran(0); return; }
+  const m = derniere;
+  const v = unite === "km/h" ? m.vitesse_kmh : m.vitesse_ms * UNITES[unite];
+  $("vit").textContent = v.toFixed(1);
+  $("dp").textContent = (m.delta_p_Pa >= 0 ? "+" : "") + m.delta_p_Pa.toFixed(1);
+  $("temp").textContent = m.temperature_C.toFixed(1);
+  $("rho").textContent = m.rho.toFixed(3);
+  if (typeof m.V0 === "number") $("v0").textContent = m.V0.toFixed(4);
+  cadran(v);
+}
+
+function verifier() {
+  const silence = (Date.now() - recuA) / 1000;
+  if (!connecte) etat("DÉCONNECTÉ", "Pas de connexion au relais, nouvel essai…");
+  else if (!derniere) etat("ATTENTE", "Connecté au relais, en attente des mesures du Pi.");
+  else if (ancien) etat("PI ARRÊTÉ", "Dernière mesure gardée par le relais.");
+  else if (silence > 3) etat("PI ARRÊTÉ", `Aucune mesure depuis ${Math.round(silence)} s.`);
+  else etat("EN DIRECT", "Mesures reçues en temps réel depuis la soufflerie.");
+  if (derniere && !ancien) $("age").textContent = `Dernière mesure reçue à ${new Date(recuA).toLocaleTimeString("fr-FR")}.`;
+  courbe();
+}
+
+for (const r of document.querySelectorAll("input[name=u]"))
+  r.addEventListener("change", () => { unite = r.value; afficher(); courbe(); });
+
+try {
+  new QRCode($("qr"), { text: location.href.split("#")[0], width: 130, height: 130, correctLevel: QRCode.CorrectLevel.M });
+} catch (e) { $("qrcadre").style.display = "none"; }
+
+if (window.mqtt) {
+  const client = mqtt.connect(RELAIS, { clientId: "jury-" + Math.random().toString(16).slice(2, 10), reconnectPeriod: 2000, connectTimeout: 10000 });
+  client.on("connect", () => { connecte = true; client.subscribe(SUJET); verifier(); });
+  client.on("close", () => { connecte = false; verifier(); });
+  client.on("offline", () => { connecte = false; verifier(); });
+  client.on("message", (sujet, contenu, paquet) => {
+    let m;
+    try { m = JSON.parse(contenu.toString()); } catch (e) { return; }
+    if (typeof m.vitesse_ms !== "number") return;
+    derniere = m; recuA = Date.now(); ancien = paquet.retain && Date.now() / 1000 - m.t > 5;
+    if (!ancien) histo.push([recuA / 1000, m.vitesse_ms]);
+    while (histo.length && recuA / 1000 - histo[0][0] > FENETRE_S + 5) histo.shift();
+    afficher(); verifier();
+  });
+} else {
+  etat("DÉCONNECTÉ", "Bibliothèque MQTT non chargée (pas d'internet ?)");
+}
+
+afficher();
+const obs = new ResizeObserver(() => { afficher(); courbe(); });
+obs.observe($("courbe")); obs.observe($("cadran"));
+setInterval(verifier, 1000);
+}
+</script>
+</body>
+</html>
