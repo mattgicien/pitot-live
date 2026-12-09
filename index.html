@@ -216,7 +216,12 @@ if (window.mqtt) {
     try { m = JSON.parse(contenu.toString()); } catch (e) { return; }
     if (typeof m.vitesse_ms !== "number") return;
     derniere = m; recuA = Date.now(); ancien = paquet.retain && Date.now() / 1000 - m.t > 5;
-    if (!ancien) histo.push([recuA / 1000, m.vitesse_ms]);
+    if (!ancien) {
+      const arrivee = recuA / 1000;
+      const serie = Array.isArray(m.serie) && m.serie.length ? m.serie : [[m.t, m.vitesse_ms]];
+      for (const [ti, vi] of serie)
+        if (typeof ti === "number" && typeof vi === "number") histo.push([arrivee - (m.t - ti), vi]);
+    }
     while (histo.length && recuA / 1000 - histo[0][0] > FENETRE_S + 5) histo.shift();
     afficher(); verifier();
   });
